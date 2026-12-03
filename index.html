@@ -30,7 +30,7 @@
     .dpad button.dir-active { background: #059669; color: #fff; }
     .meta { color: #94a3b8; font-size: 0.78rem; font-family: monospace; }
     .item { display: flex; justify-content: space-between; align-items: center; padding: 8px 0; border-bottom: 1px solid #334155; font-size: 0.88rem; }
-    svg { width: 100%; height: 180px; background: #020617; border-radius: 8px; border: 1px solid #334155; display: block; }
+    svg { width: 100%; height: 200px; background: #020617; border-radius: 8px; border: 1px solid #334155; display: block; }
   </style>
 </head>
 <body>
@@ -50,7 +50,7 @@
       <strong style="font-size:0.85rem;">Live 2D Preview</strong>
       <span class="meta">Blue = Aap | Red = Saved</span>
     </div>
-    <svg id="miniMap" viewBox="0 0 320 180"></svg>
+    <svg id="miniMap" viewBox="0 0 320 200"></svg>
   </div>
 
   <!-- OUTDOOR GPS PANEL -->
@@ -122,7 +122,7 @@
         </div>
         <div style="flex:1;">
           <label class="meta">Sensor Threshold</label>
-          <input id="stepThresh" type="number" step="0.2" value="1.8" style="margin-top:2px;" />
+          <input id="stepThresh" type="number" step="0.1" value="1.3" style="margin-top:2px;" />
         </div>
       </div>
     </div>
@@ -169,6 +169,11 @@
     let origin = JSON.parse(localStorage.getItem(STORAGE_ORIGIN)) || COLLEGE_ORIGIN;
     let points = JSON.parse(localStorage.getItem(STORAGE_POINTS) || "[]");
     let currentGPS = null;
+    let gpsTicks = 0;
+
+    // Live trails so movement is immediately visible
+    let outdoorTrail = [];
+    let indoorTrail = [{ x: 0, y: 0 }];
 
     // Indoor state
     let indoor = { x: 0, y: 0, steps: 0, dir: "N" };
@@ -200,239 +205,3 @@
       const y = (lat - origin.lat) * 111320;
       return { x: Number(x.toFixed(1)), y: Number(y.toFixed(1)) };
     }
-
-    function updateOriginUI() {
-      document.getElementById("originLabel").textContent = `${origin.name} (${origin.lat.toFixed(5)}, ${origin.lon.toFixed(5)})`;
-    }
-
-    function setHomeOrigin() {
-      if (!currentGPS) return alert("Pehle GPS lock hone dein!");
-      origin = { name: "Custom (Home)", lat: currentGPS.lat, lon: currentGPS.lon };
-      localStorage.setItem(STORAGE_ORIGIN, JSON.stringify(origin));
-      updateOriginUI();
-      recalcCurrentGPS();
-      alert("Current GPS location ko (0, 0) set kar diya gaya hai!");
-    }
-
-    function resetCollegeOrigin() {
-      origin = COLLEGE_ORIGIN;
-      localStorage.setItem(STORAGE_ORIGIN, JSON.stringify(origin));
-      updateOriginUI();
-      recalcCurrentGPS();
-    }
-
-    function recalcCurrentGPS() {
-      if (!currentGPS) return;
-      const xy = latLonToXY(currentGPS.lat, currentGPS.lon);
-      currentGPS.x = xy.x;
-      currentGPS.y = xy.y;
-      document.getElementById("gx").textContent = xy.x;
-      document.getElementById("gy").textContent = xy.y;
-      drawMap();
-    }
-
-    if ("geolocation" in navigator) {
-      navigator.geolocation.watchPosition(
-        (pos) => {
-          const { latitude, longitude, accuracy } = pos.coords;
-          const xy = latLonToXY(latitude, longitude);
-          currentGPS = { lat: latitude, lon: longitude, x: xy.x, y: xy.y, accuracy: Math.round(accuracy) };
-
-          document.getElementById("gpsStatus").textContent = "GPS Active (Offline Ready)";
-          document.getElementById("lat").textContent = latitude.toFixed(6);
-          document.getElementById("lon").textContent = longitude.toFixed(6);
-          document.getElementById("gx").textContent = xy.x;
-          document.getElementById("gy").textContent = xy.y;
-
-          const accEl = document.getElementById("acc");
-          accEl.textContent = `±${currentGPS.accuracy}m`;
-          accEl.className = currentGPS.accuracy <= 8 ? "acc-good" : currentGPS.accuracy <= 18 ? "acc-mid" : "acc-bad";
-          if (mode === "outdoor") drawMap();
-        },
-        (err) => { document.getElementById("gpsStatus").textContent = "GPS Error: " + err.message; },
-        { enableHighAccuracy: true, maximumAge: 0, timeout: 15000 }
-      );
-    }
-
-    function saveOutdoorPoint() {
-      if (!currentGPS) return alert("Pehle GPS lock hone dein!");
-      const nameEl = document.getElementById("outName");
-      const type = document.getElementById("outType").value;
-      const name = nameEl.value.trim() || `out_${points.length + 1}`;
-      const id = name.toLowerCase().replace(/[^a-z0-9]+/g, "_");
-      points.push({ id, name, mode: "outdoor", type, floor: 0, ...currentGPS });
-      nameEl.value = "";
-      persistAndRender();
-    }
-
-    // --- INDOOR STEP MAPPER ---
-    function setDir(d) {
-      indoor.dir = d;
-      document.getElementById("dirLabel").textContent = DIR_VECTORS[d].label;
-      ["N", "E", "S", "W"].forEach(k => {
-        document.getElementById("dir" + k).classList.toggle("dir-active", k === d);
-      });
-    }
-
-    function addStep(delta) {
-      const len = parseFloat(document.getElementById("stepLen").value) || 0.7;
-      const v = DIR_VECTORS[indoor.dir];
-      indoor.steps = Math.max(0, indoor.steps + delta);
-      indoor.x = Number((indoor.x + v.dx * len * delta).toFixed(2));
-      indoor.y = Number((indoor.y + v.dy * len * delta).toFixed(2));
-      document.getElementById("ix").textContent = indoor.x.toFixed(1);
-      document.getElementById("iy").textContent = indoor.y.toFixed(1);
-      document.getElementById("steps").textContent = indoor.steps;
-      drawMap();
-    }
-
-    function resetIndoorXY() {
-      indoor.x = 0; indoor.y = 0; indoor.steps = 0;
-      document.getElementById("ix").textContent = "0.0";
-      document.getElementById("iy").textContent = "0.0";
-      document.getElementById("steps").textContent = "0";
-      drawMap();
-    }
-
-    function handleMotion(e) {
-      if (!sensorActive) return;
-      const a = e.accelerationIncludingGravity || e.acceleration;
-      if (!a || a.x === null) return;
-      const mag = Math.sqrt(a.x * a.x + a.y * a.y + a.z * a.z);
-      avgAcc = 0.9 * avgAcc + 0.1 * mag;
-      const diff = mag - avgAcc;
-      const thresh = parseFloat(document.getElementById("stepThresh").value) || 1.8;
-      const now = Date.now();
-      if (diff > thresh && now - lastStepTime > 400) {
-        lastStepTime = now;
-        addStep(1);
-      }
-    }
-
-    async function toggleSensor() {
-      const btn = document.getElementById("btnSensor");
-      if (!sensorActive) {
-        if (typeof DeviceMotionEvent !== "undefined" && typeof DeviceMotionEvent.requestPermission === "function") {
-          const perm = await DeviceMotionEvent.requestPermission();
-          if (perm !== "granted") return alert("Motion sensor permission denied.");
-        }
-        window.addEventListener("devicemotion", handleMotion);
-        sensorActive = true;
-        btn.textContent = "Pause Step Sensor";
-        btn.className = "warn";
-      } else {
-        window.removeEventListener("devicemotion", handleMotion);
-        sensorActive = false;
-        btn.textContent = "Start Step Sensor";
-        btn.className = "green";
-      }
-    }
-
-    function saveIndoorPoint() {
-      const nameEl = document.getElementById("inName");
-      const building = document.getElementById("inBuilding").value.trim() || "Home";
-      const floor = parseInt(document.getElementById("inFloor").value, 10);
-      const type = document.getElementById("inType").value;
-      const name = nameEl.value.trim() || `room_${points.length + 1}`;
-      const id = `${building}_${floor}_${name}`.toLowerCase().replace(/[^a-z0-9]+/g, "_");
-      points.push({ id, name, mode: "indoor", building, floor, type, x: indoor.x, y: indoor.y });
-      nameEl.value = "";
-      persistAndRender();
-    }
-
-    // --- LIVE 2D SVG MINI-MAP ---
-    function drawMap() {
-      const svg = document.getElementById("miniMap");
-      const curFloor = parseInt(document.getElementById("inFloor").value, 10);
-      const visible = points.filter(p => p.mode === mode && (mode === "outdoor" || p.floor === curFloor));
-      const livePos = mode === "outdoor" ? (currentGPS ? { x: currentGPS.x, y: currentGPS.y } : null) : { x: indoor.x, y: indoor.y };
-
-      const all = [...visible];
-      if (livePos) all.push(livePos);
-      if (all.length === 0) {
-        svg.innerHTML = `<text x="160" y="95" fill="#64748b" text-anchor="middle" font-size="12">Points save karte hi map yahan dikhega</text>`;
-        return;
-      }
-
-      let minX = Math.min(...all.map(p => p.x), 0), maxX = Math.max(...all.map(p => p.x), 0);
-      let minY = Math.min(...all.map(p => p.y), 0), maxY = Math.max(...all.map(p => p.y), 0);
-      const spanX = Math.max(maxX - minX, 8);
-      const spanY = Math.max(maxY - minY, 8);
-      const pad = 24, W = 320, H = 180;
-
-      const mapX = x => pad + ((x - minX) / spanX) * (W - 2 * pad);
-      const mapY = y => H - pad - ((y - minY) / spanY) * (H - 2 * pad);
-
-      let html = "";
-      // Connect sequential points lightly for visual reference
-      if (visible.length > 1) {
-        const poly = visible.map(p => `${mapX(p.x)},${mapY(p.y)}`).join(" ");
-        html += `<polyline points="${poly}" fill="none" stroke="#475569" stroke-width="2" stroke-dasharray="4 3" />`;
-      }
-      // Origin crosshair
-      html += `<circle cx="${mapX(0)}" cy="${mapY(0)}" r="3" fill="#22c55e" />`;
-      // Saved points
-      visible.forEach(p => {
-        const cx = mapX(p.x), cy = mapY(p.y);
-        html += `<circle cx="${cx}" cy="${cy}" r="4.5" fill="#ef4444" />`;
-        html += `<text x="${cx + 6}" y="${cy + 3}" fill="#e2e8f0" font-size="10">${p.name}</text>`;
-      });
-      // Live user position
-      if (livePos) {
-        html += `<circle cx="${mapX(livePos.x)}" cy="${mapY(livePos.y)}" r="6" fill="#3b82f6" stroke="#fff" stroke-width="1.5" />`;
-      }
-      svg.innerHTML = html;
-    }
-
-    // --- STORAGE & EXPORT ---
-    function persistAndRender() {
-      localStorage.setItem(STORAGE_POINTS, JSON.stringify(points));
-      renderList();
-      drawMap();
-    }
-
-    function deletePoint(i) {
-      points.splice(i, 1);
-      persistAndRender();
-    }
-
-    function clearAll() {
-      if (!confirm("Saare saved points delete karein?")) return;
-      points = [];
-      persistAndRender();
-    }
-
-    function renderList() {
-      document.getElementById("count").textContent = points.length;
-      document.getElementById("list").innerHTML = points.map((p, i) => `
-        <div class="item">
-          <div>
-            <strong>${p.name}</strong>
-            <span class="meta">[${p.mode === "indoor" ? `${p.building} F${p.floor}` : "GPS"} · ${p.type}]</span>
-            <div class="meta">X:${p.x}m, Y:${p.y}m ${p.accuracy ? `(±${p.accuracy}m)` : ""}</div>
-          </div>
-          <button class="danger" onclick="deletePoint(${i})">Del</button>
-        </div>
-      `).join("");
-    }
-
-    function copyJSON() {
-      navigator.clipboard.writeText(JSON.stringify({ origin, points }, null, 2))
-        .then(() => alert("JSON copy ho gaya!"))
-        .catch(() => alert("Copy fail hua, Download JSON use karein."));
-    }
-
-    function downloadJSON() {
-      const blob = new Blob([JSON.stringify({ origin, points }, null, 2)], { type: "application/json" });
-      const a = document.createElement("a");
-      a.href = URL.createObjectURL(blob);
-      a.download = "searchx_map_points.json";
-      a.click();
-    }
-
-    updateOriginUI();
-    renderList();
-    drawMap();
-  </script>
-</body>
-</html>
